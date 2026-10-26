@@ -32,8 +32,20 @@ export type Booking = {
   demo?: boolean;
 };
 export const TZ = "America/Sao_Paulo";
+export const AGENDA_END = "19:00";
 export const dateKey = (date: Date) =>
   new Intl.DateTimeFormat("sv-SE", { timeZone: TZ }).format(date);
+export const timeKey = (date: Date) =>
+  new Intl.DateTimeFormat("pt-BR", {
+    timeZone: TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+export const bookingStartsInPast = (date: string, start: string, now = new Date()) => {
+  const today = dateKey(now);
+  return date < today || (date === today && start <= timeKey(now));
+};
 export const parseDay = (day: string) => new Date(`${day}T12:00:00-03:00`);
 export const addDays = (day: string, amount: number) => {
   const d = parseDay(day);
@@ -87,6 +99,7 @@ export const bookingLocation = (
   event: Pick<Booking, "roomId" | "kind" | "link">,
   rooms: Room[],
 ) =>
+  (event.kind === "personal" && !event.roomId ? "Pessoal" : "") ||
   rooms.find((room) => room.id === event.roomId)?.name ||
   (meetingLinkInfo(event.link || "")?.isMeet
     ? "Google Meet"

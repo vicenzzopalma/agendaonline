@@ -6,6 +6,8 @@ import {
 import { workspaceSetupStatements } from "../../../lib/workspace-setup";
 import {
   addDays,
+  AGENDA_END,
+  bookingStartsInPast,
   dateKey,
   monday,
   normalizeSearch,
@@ -81,6 +83,10 @@ export async function GET(request: Request) {
         minute: "2-digit",
         hour12: false,
       }).format(new Date());
+    const personalVisibility = user.isAdmin
+      ? ""
+      : " AND (kind<>'personal' OR owner_id=?)";
+    const visibilityValues = user.isAdmin ? [] : [user.userId];
     if (params.get("audit")) {
       const owner = await db
         .prepare("SELECT owner_id AS ownerId FROM bookings WHERE id=?")
@@ -215,24 +221,24 @@ export async function GET(request: Request) {
     const [bookings, todayBookings, upcoming, stats] = await db.batch([
       db
         .prepare(
-          `SELECT ${fields} FROM bookings WHERE date>=? AND date<=? ${status} ORDER BY date,start`,
+          `SELECT ${fields} FROM bookings WHERE date>=? AND date<=? ${status} ${personalVisibility} ORDER BY date,start`,
         )
-        .bind(from, to),
+        .bind(from, to, ...visibilityValues),
       db
         .prepare(
-          `SELECT ${fields} FROM bookings WHERE date=? AND status='active' ORDER BY start`,
+          `SELECT ${fields} FROM bookings WHERE date=? AND status='active' ${personalVisibility} ORDER BY start`,
         )
-        .bind(today),
+        .bind(today, ...visibilityValues),
       db
         .prepare(
-          `SELECT ${fields} FROM bookings WHERE date>? AND status='active' ORDER BY date,start LIMIT 4`,
+          `SELECT ${fields} FROM bookings WHERE date>? AND status='active' ${personalVisibility} ORDER BY date,start LIMIT 4`,
         )
-        .bind(today),
+        .bind(today, ...visibilityValues),
       db
         .prepare(
-          "SELECT COUNT(*) AS week,SUM(CASE WHEN owner_id=? THEN 1 ELSE 0 END) AS mine FROM bookings WHERE date>=? AND date<=? AND status='active'",
+          `SELECT COUNT(*) AS week,SUM(CASE WHEN owner_id=? THEN 1 ELSE 0 END) AS mine FROM bookings WHERE date>=? AND date<=? AND status='active' ${personalVisibility}`,
         )
-        .bind(user.userId, week, addDays(week, 4)),
+        .bind(user.userId, week, addDays(week, 4), ...visibilityValues),
     ]);
     return json({
       rooms: rooms.results,
@@ -379,6 +385,8 @@ export async function POST(request: Request) {
         { error: "Compromisso não encontrado." },
         404,
       );
+    if (existing?.kind === "personal" && existing.ownerId !== user.userId && !user.isAdmin)
+      return json({ error: "Compromisso não encontrado." }, 404);
     if (existing && existing.ownerId !== user.userId && !user.isAdmin)
       return json({ error: "Você pode alterar ou excluir somente seus compromissos." }, 403);
     if (existing?.status === "cancelled")
@@ -453,6 +461,11 @@ export async function POST(request: Request) {
     const year = Number(date.slice(0, 4));
     if (year < 1900 || year > 2199)
       return json({ error: "Escolha uma data entre 1900 e 2199." }, 400);
+    if ((!existing || existing.date !== date || existing.start !== start) && bookingStartsInPast(date, start))
+      return json({ error: "Não é possível marcar um compromisso no passado. Escolha uma data e um horário de início futuros." }, 400);
+    if (end > AGENDA_END &&
+        (!existing || existing.date !== date || existing.start !== start || existing.end !== end))
+      return json({ error: "A agenda vai até as 19:00. O compromisso deve terminar até esse horário." }, 400);
     const holiday = blockedHoliday(date, (await getHolidayYear(year)).holidays);
     if (holiday) return json({ error: holidayMessage(holiday) }, 409);
     const roomId = clean(body.roomId, 100) || null;
@@ -470,9 +483,12 @@ export async function POST(request: Request) {
       "focus",
       "client",
       "online",
+      "personal",
     ].includes(String(body.kind))
       ? body.kind
       : "appointment";
+    if (kind === "personal" && roomId)
+      return json({ error: "Compromissos pessoais não reservam salas." }, 400);
     let link: string;
     try {
       link = normalizeMeetingLink(clean(body.link, 500));
@@ -497,6 +513,8 @@ export async function POST(request: Request) {
     } catch (error) {
       return json({ error: (error as Error).message }, 400);
     }
+    if (kind === "personal" && participants)
+      return json({ error: "Compromissos pessoais não enviam convites a participantes." }, 400);
     const organizerName = existing?.ownerName || user.displayName;
     const organizerEmail =
       body.organizerEmail === undefined

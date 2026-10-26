@@ -1178,6 +1178,12 @@ a svg {
   transform: none;
   top: 0.5625rem !important;
 }
+.hour-column > span.hour-end {
+  transform: translateY(-100%);
+  padding-bottom: 0.25rem;
+  color: #263a55;
+  font-weight: 650;
+}
 .day-column {
   position: relative;
   min-width: 0;
@@ -2361,6 +2367,22 @@ a svg {
 .available-note {
   color: #3b5c49;
   font-weight: 550;
+}
+.personal-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.8125rem;
+  border: 1px solid #b7c9dd;
+  border-radius: 0.375rem;
+  background: #eff4fa;
+  color: #28435f;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.personal-note > svg {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
 }
 .available-note > svg,
 .form-footnote > svg {

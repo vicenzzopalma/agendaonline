@@ -40,9 +40,12 @@ import {
   RefreshCw,
   LogOut,
   UserRoundCog,
+  LockKeyhole,
 } from "lucide-react";
 import {
   addDays,
+  AGENDA_END,
+  bookingStartsInPast,
   bookingLocation,
   bookingStatus,
   createICS,
@@ -53,6 +56,7 @@ import {
   parseDay,
   placeEvents,
   toTime,
+  timeKey,
   TZ,
   type Booking,
   type Room,
@@ -90,6 +94,9 @@ type Data = {
 type Draft = {
   id?: string;
   version?: number;
+  originalDate?: string;
+  originalStart?: string;
+  originalEnd?: string;
   title: string;
   date: string;
   start: string;
@@ -130,6 +137,7 @@ const kinds: Record<string, string> = {
   client: "Reunião com cliente",
   focus: "Tempo de foco",
   online: "Reunião online",
+  personal: "Pessoal",
 };
 const fmt = (day: string, options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat("pt-BR", { ...options, timeZone: TZ }).format(
@@ -147,12 +155,7 @@ const initials = (name: string) =>
 export default function Workspace() {
   const [now, setNow] = useState(new Date());
   const today = dateKey(now);
-  const currentTime = new Intl.DateTimeFormat("pt-BR", {
-    timeZone: TZ,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(now);
+  const currentTime = timeKey(now);
   const [anchor, setAnchor] = useState(today);
   const [miniMonth, setMiniMonth] = useState(today.slice(0, 7) + "-01");
   const [tab, setTab] = useState<"calendar" | "rooms" | "mine" | "history" | "users">(
@@ -257,7 +260,10 @@ export default function Workspace() {
       setNow(new Date());
       void refresh(true);
     }, 30000);
-    const onFocus = () => void refresh(true);
+    const onFocus = () => {
+      setNow(new Date());
+      void refresh(true);
+    };
     window.addEventListener("focus", onFocus);
     return () => {
       clearInterval(interval);
@@ -343,10 +349,10 @@ export default function Workspace() {
   const roomById = (id: string | null) => rooms.find((r) => r.id === id);
   const eventColor = (event: Booking) =>
     roomById(event.roomId)?.color ||
-    (event.kind === "focus" ? "purple" : "green");
+    (event.kind === "personal" ? "slate" : event.kind === "focus" ? "purple" : "green");
   const eventLocation = (event: Booking) => bookingLocation(event, rooms);
   const hasRoomInvitation = (event?: Booking | null) =>
-    !!event?.roomId && event.kind !== "online" && !event.link;
+    !!event?.roomId && event.kind !== "online" && event.kind !== "personal" && !event.link;
   const canManageBooking = (event: Booking) =>
     !!data?.user && (data.user.isAdmin === true || event.ownerId === data.user.id);
   const changeAnchor = (day: string) => {
@@ -371,12 +377,28 @@ export default function Workspace() {
     );
   function newBooking(day = anchor, start?: string, roomId = "") {
     if (!data?.user) { setToast("Aguarde a agenda terminar de carregar."); return; }
+    const actualNow = new Date();
+    const actualToday = dateKey(actualNow);
+    if (day < actualToday || (start && bookingStartsInPast(day, start, actualNow))) {
+      setToast("Não é possível marcar um compromisso no passado. Escolha um horário futuro.");
+      return;
+    }
+    if (start && start >= AGENDA_END) {
+      setToast("A agenda vai até as 19:00. Escolha um início antes desse horário.");
+      return;
+    }
     setLegacyRecipients([]);
     if (!start) {
-      if (day === today && minutes(currentTime) < 23 * 60)
-        start = toTime(Math.ceil(minutes(currentTime) / 30) * 30);
+      const nextSlot = Math.floor(minutes(timeKey(actualNow)) / 30 + 1) * 30;
+      const weekday = parseDay(day).getUTCDay();
+      if (day === actualToday && weekday !== 0 && weekday !== 6 && nextSlot < minutes(AGENDA_END))
+        start = toTime(nextSlot);
       else {
-        if (day === today) day = addDays(today, 1);
+        if (day === actualToday) {
+          do {
+            day = addDays(day, 1);
+          } while ([0, 6].includes(parseDay(day).getUTCDay()));
+        }
         start = "09:00";
       }
     }
@@ -391,7 +413,7 @@ export default function Workspace() {
       title: "",
       date: day,
       start,
-      end: toTime(Math.min(minutes(start) + 60, 1439)),
+      end: toTime(Math.min(minutes(start) + 60, minutes(AGENDA_END))),
       roomId,
       kind: roomId ? "meeting" : "appointment",
       description: "",
@@ -443,6 +465,9 @@ export default function Workspace() {
     setDraft({
       id: event.demo ? undefined : event.id,
       version: event.version,
+      originalDate: event.date,
+      originalStart: event.start,
+      originalEnd: event.end,
       title: event.title,
       date: event.date,
       start: event.start,
@@ -469,12 +494,23 @@ export default function Workspace() {
   const saveBooking = async (e: FormEvent) => {
     e.preventDefault();
     if (!draft) return;
+    if ((!draft.id || draft.date !== draft.originalDate || draft.start !== draft.originalStart) &&
+        bookingStartsInPast(draft.date, draft.start)) {
+      setNow(new Date());
+      setFormError("Não é possível marcar um compromisso no passado. Escolha uma data e um horário de início futuros.");
+      return;
+    }
+    if (draft.end > AGENDA_END &&
+        (!draft.id || draft.date !== draft.originalDate || draft.start !== draft.originalStart || draft.end !== draft.originalEnd)) {
+      setFormError("A agenda vai até as 19:00. O compromisso deve terminar até esse horário.");
+      return;
+    }
     let participants: string;
     try {
       const pending = new FormData(e.currentTarget as HTMLFormElement).get(
         "participantPending",
       );
-      participants = normalizeRecipients(
+      participants = draft.kind === "personal" ? "" : normalizeRecipients(
         [draft.participants, typeof pending === "string" ? pending : ""]
           .filter(Boolean)
           .join(", "),
@@ -495,14 +531,20 @@ export default function Workspace() {
     if (result) {
       if (draft) changeAnchor(draft.date);
       setDraft(null);
-      setRemovedInvitation(result.removedInvitation || null);
-      setRemovedOnly(
-        !result.booking?.participants && !!result.removedInvitation,
-      );
-      if (result.booking?.participants && hasRoomInvitation(result.booking))
-        setInvitation(result.booking);
-      else if (result.removedInvitation && hasRoomInvitation(result.removedInvitation))
-        setInvitation(result.removedInvitation);
+      if (result.booking?.kind === "personal") {
+        setRemovedInvitation(null);
+        setRemovedOnly(false);
+        setInvitation(null);
+      } else {
+        setRemovedInvitation(result.removedInvitation || null);
+        setRemovedOnly(
+          !result.booking?.participants && !!result.removedInvitation,
+        );
+        if (result.booking?.participants && hasRoomInvitation(result.booking))
+          setInvitation(result.booking);
+        else if (result.removedInvitation && hasRoomInvitation(result.removedInvitation))
+          setInvitation(result.removedInvitation);
+      }
     }
   };
   const saveRoom = async (e: FormEvent) => {
@@ -535,6 +577,11 @@ export default function Workspace() {
     );
   }
   const draftHoliday = draft ? blockedHoliday(draft.date, holidays) : undefined;
+  const draftPast = !!draft &&
+    (!draft.id || draft.date !== draft.originalDate || draft.start !== draft.originalStart) &&
+    bookingStartsInPast(draft.date, draft.start, now);
+  const draftAfterHours = !!draft && draft.end > AGENDA_END &&
+    (!draft.id || draft.date !== draft.originalDate || draft.start !== draft.originalStart || draft.end !== draft.originalEnd);
   const draftConflict =
     draft &&
     data?.bookings.find(
@@ -1606,6 +1653,12 @@ export default function Workspace() {
             <span className={`detail-kind color-${eventColor(selected)}`}>
               {kinds[selected.kind] || "Reunião"}
             </span>
+            {selected.kind === "personal" && (
+              <p className="personal-note">
+                <LockKeyhole size={18} />
+                Visível apenas para quem criou este compromisso e para o acesso Master.
+              </p>
+            )}
             <span
               className={`booking-status ${selected.status === "cancelled" ? "status-cancelled" : ""}`}
             >
@@ -1852,7 +1905,19 @@ export default function Workspace() {
                 autoFocus
               />
             </label>
-            {draftConflict && (
+            {draftPast && (
+              <div className="conflict-note" role="alert">
+                <Info size={17} />
+                <span>Esse horário já passou. Escolha uma data e um início futuros.</span>
+              </div>
+            )}
+            {!draftPast && draftAfterHours && (
+              <div className="conflict-note" role="alert">
+                <Info size={17} />
+                <span>A agenda vai até as 19:00. Escolha um término até esse horário.</span>
+              </div>
+            )}
+            {!draftPast && draftConflict && (
               <div className="conflict-note" role="alert">
                 <Info size={17} />
                 <span>
@@ -1868,6 +1933,7 @@ export default function Workspace() {
                 <input
                   type="date"
                   required
+                  min={draft.id ? undefined : today}
                   value={draft.date}
                   onChange={(e) => setDraft({ ...draft, date: e.target.value })}
                 />
@@ -1877,6 +1943,10 @@ export default function Workspace() {
                 <input
                   type="time"
                   required
+                  max={draft.id ? undefined : "18:59"}
+                  min={!draft.id && draft.date === today && minutes(currentTime) < 1439
+                    ? toTime(minutes(currentTime) + 1)
+                    : undefined}
                   value={draft.start}
                   onChange={(e) =>
                     setDraft({ ...draft, start: e.target.value })
@@ -1888,6 +1958,7 @@ export default function Workspace() {
                 <input
                   type="time"
                   required
+                  max={draft.id ? undefined : AGENDA_END}
                   value={draft.end}
                   onChange={(e) => setDraft({ ...draft, end: e.target.value })}
                 />
@@ -1898,6 +1969,7 @@ export default function Workspace() {
                 Sala de reunião <span className="optional">opcional</span>
                 <select
                   value={draft.roomId}
+                  disabled={draft.kind === "personal"}
                   onChange={(e) => setDraft({ ...draft, roomId: e.target.value })}
                 >
                   <option value="">Sem sala de reunião</option>
@@ -1917,7 +1989,8 @@ export default function Workspace() {
                     setDraft({
                       ...draft,
                       kind: e.target.value,
-                      roomId: e.target.value === "online" ? "" : draft.roomId,
+                      roomId: ["online", "personal"].includes(e.target.value) ? "" : draft.roomId,
+                      participants: e.target.value === "personal" ? "" : draft.participants,
                     })
                   }
                 >
@@ -1929,6 +2002,12 @@ export default function Workspace() {
                 </select>
               </label>
             </div>
+            {draft.kind === "personal" && (
+              <p className="personal-note">
+                <LockKeyhole size={18} />
+                Somente você e o acesso Master poderão ver este compromisso. Ele não reserva sala nem envia convites.
+              </p>
+            )}
             <MeetingLinkField
               value={draft.link}
               onChange={(link) => setDraft({ ...draft, link })}
@@ -1944,15 +2023,17 @@ export default function Workspace() {
                 {holidayMessage(draftHoliday)}
               </p>
             )}
-            <RecipientsField
-              value={draft.participants}
-              legacy={legacyRecipients}
-              onChange={(participants) =>
-                setDraft((current) =>
-                  current ? { ...current, participants } : current,
-                )
-              }
-            />
+            {draft.kind !== "personal" && (
+              <RecipientsField
+                value={draft.participants}
+                legacy={legacyRecipients}
+                onChange={(participants) =>
+                  setDraft((current) =>
+                    current ? { ...current, participants } : current,
+                  )
+                }
+              />
+            )}
             <label>
               Descrição <span className="optional">opcional</span>
               <textarea
@@ -1972,7 +2053,7 @@ export default function Workspace() {
             )}
             <div className="form-footnote">
               <Clock3 size={14} />
-              Todos os horários seguem o fuso de São Paulo (GMT−3).
+              Todos os horários seguem o fuso de São Paulo (GMT−3). A agenda vai até as 19:00.
             </div>
             <p className="form-footnote">
               Os compromissos ficam vinculados à conta do organizador.
@@ -1989,7 +2070,7 @@ export default function Workspace() {
               </button>
               <button
                 type="submit"
-                disabled={saving || !!draftConflict || !!draftHoliday}
+                disabled={saving || !!draftConflict || !!draftHoliday || draftPast || draftAfterHours}
                 className="button button-primary"
               >
                 {saving ? (
@@ -2375,7 +2456,7 @@ function WeekView({
     ...visible.map((e) => Math.floor(minutes(e.start) / 60)),
   );
   const endHour = Math.max(
-    18,
+    19,
     ...visible.map((e) => Math.ceil(minutes(e.end) / 60)),
   );
   const hourCount = endHour - startHour;
@@ -2502,6 +2583,9 @@ function WeekView({
                   {String(startHour + i).padStart(2, "0")}:00
                 </span>
               ))}
+              <span className="hour-end" style={{ top: `${hourCount * hourHeight}rem` }}>
+                {String(endHour).padStart(2, "0")}:00
+              </span>
             </div>
             {days.map((day) => (
               <div
@@ -2522,17 +2606,20 @@ function WeekView({
                       <span className="current-time-line-rule" />
                     </div>
                   )}
-                {Array.from({ length: hourCount * 2 }, (_, i) => (
-                  <button
-                    className={`time-slot ${i % 2 === 0 ? "hour-start" : ""}`}
-                    key={i}
-                    style={{ top: `${i * (hourHeight / 2)}rem` }}
-                    aria-label={`Agendar ${fmt(day, { day: "numeric", month: "long" })} às ${toTime(startHour * 60 + i * 30)}`}
-                    onClick={() => onSlot(day, toTime(startHour * 60 + i * 30))}
-                  >
-                    <Plus size={14} />
-                  </button>
-                ))}
+                {Array.from({ length: hourCount * 2 }, (_, i) => {
+                  const slot = startHour * 60 + i * 30;
+                  return slot >= minutes(AGENDA_END) ? null : (
+                    <button
+                      className={`time-slot ${i % 2 === 0 ? "hour-start" : ""}`}
+                      key={i}
+                      style={{ top: `${i * (hourHeight / 2)}rem` }}
+                      aria-label={`Agendar ${fmt(day, { day: "numeric", month: "long" })} às ${toTime(slot)}`}
+                      onClick={() => onSlot(day, toTime(slot))}
+                    >
+                      <Plus size={14} />
+                    </button>
+                  );
+                })}
                 {placeEvents(events.filter((e) => e.date === day)).map(
                   ({ event, lane, lanes }) => {
                     const isNow = event.date === today && currentTime >= event.start && currentTime < event.end;

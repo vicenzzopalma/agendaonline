@@ -2,13 +2,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { addDays, monday, overlaps, placeEvents, createICS, bookingLocation } from '../lib/calendar.ts';
+import { addDays, monday, overlaps, placeEvents, createICS, bookingLocation, bookingStartsInPast, timeKey } from '../lib/calendar.ts';
 
 test('calendar dates respect São Paulo and week boundaries', () => {
   assert.equal(monday('2026-10-20'), '2026-10-19');
   assert.equal(monday('2026-10-25'), '2026-10-19');
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');
   assert.equal(addDays('2028-02-28', 1), '2028-02-29');
+});
+test('meeting start must be later than the current minute in São Paulo', () => {
+  const now = new Date('2026-10-26T18:32:00Z'); // 15:32 em Brasília
+  assert.equal(timeKey(now), '15:32');
+  for (const start of ['15:02', '15:31', '15:32'])
+    assert.equal(bookingStartsInPast('2026-10-26', start, now), true);
+  assert.equal(bookingStartsInPast('2026-10-26', '15:33', now), false);
+  assert.equal(bookingStartsInPast('2026-10-25', '23:59', now), true);
+  assert.equal(bookingStartsInPast('2026-10-27', '00:00', now), false);
 });
 test('room conflict check permits back-to-back and remote meetings', () => {
   const a = { date:'2026-10-20',start:'09:00',end:'10:00',roomId:'a' };
