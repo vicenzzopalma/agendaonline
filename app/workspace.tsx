@@ -167,6 +167,7 @@ export default function Workspace() {
   const [kindFilter, setKindFilter] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sidebar, setSidebar] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selected, setSelected] = useState<Booking | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [legacyRecipients, setLegacyRecipients] = useState<string[]>([]);
@@ -202,6 +203,22 @@ export default function Workspace() {
   const { panelRef, mainRef } = useNavigationDrawer(sidebar, () =>
     setSidebar(false),
   );
+  useEffect(() => {
+    try {
+      setSidebarCollapsed(localStorage.getItem("realess-sidebar-collapsed") === "true");
+    } catch {
+      // A agenda continua utilizável quando o armazenamento do navegador está indisponível.
+    }
+  }, []);
+  function toggleSidebarSize() {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try {
+      localStorage.setItem("realess-sidebar-collapsed", String(next));
+    } catch {
+      // A escolha vale para esta página mesmo sem armazenamento persistente.
+    }
+  }
   const refresh = useCallback(
     async (silent = false) => {
       const sequence = ++requestSequence.current;
@@ -531,7 +548,7 @@ export default function Workspace() {
       : `${fmt(weekStart, { day: "2-digit" })} – ${fmt(weekEnd, { day: "2-digit", month: "short", year: "numeric" }).replace(" de ", " ").replace(" de ", " ")}`;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <a className="skip-link" href="#main-content">
         Ir para a agenda
       </a>
@@ -561,15 +578,29 @@ export default function Workspace() {
             <X size={20} />
           </button>
         </div>
-        <a href="/" className="brand" aria-label="Realess início">
-          <img
-            className="brand-logo"
-            src="/realess-logo-hd.png"
-            alt="Realess · Cobranças Empresariais"
-            width={1080}
-            height={1080}
-          />
-        </a>
+        <div className="sidebar-brand-row">
+          <a href="/" className="brand" aria-label="Realess início" title="Realess início">
+            <img
+              className="brand-logo"
+              src="/realess-logo-hd.png"
+              alt="Realess · Cobranças Empresariais"
+              width={1080}
+              height={1080}
+            />
+            <span className="brand-mark" aria-hidden="true">R</span>
+          </a>
+          <button
+            type="button"
+            className="sidebar-size-control"
+            aria-label={sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
+            title={sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
+            aria-controls="main-navigation"
+            aria-expanded={!sidebarCollapsed}
+            onClick={toggleSidebarSize}
+          >
+            {sidebarCollapsed ? <ChevronRight size={19} /> : <ChevronLeft size={19} />}
+          </button>
+        </div>
         <div className="workspace-badge">
           <div className="workspace-icon">
             <Building2 size={18} />
@@ -584,37 +615,47 @@ export default function Workspace() {
         <nav aria-label="Navegação principal">
           <button
             className={`nav-item ${tab === "calendar" ? "active" : ""}`}
+            aria-label="Agenda"
+            title="Agenda"
             onClick={() => switchTab("calendar")}
           >
             <CalendarDays size={19} />
-            Agenda
+            <span className="nav-text">Agenda</span>
             <span className="nav-active-dot" />
           </button>
           <button
             className={`nav-item ${tab === "rooms" ? "active" : ""}`}
+            aria-label="Salas de reunião"
+            title="Salas de reunião"
             onClick={() => switchTab("rooms")}
           >
             <DoorOpen size={19} />
-            Salas de reunião
+            <span className="nav-text">Salas de reunião</span>
             <span className="nav-count">{activeRooms.length || "–"}</span>
           </button>
           <button
             className={`nav-item ${tab === "mine" ? "active" : ""}`}
+            aria-label="Meus compromissos"
+            title="Meus compromissos"
             onClick={() => switchTab("mine")}
           >
             <CalendarCheck2 size={19} />
-            Meus compromissos
+            <span className="nav-text">Meus compromissos</span>
           </button>
           {data?.user?.isAdmin && <button
             className={`nav-item ${tab === "users" ? "active" : ""}`}
+            aria-label="Usuários e acessos"
+            title="Usuários e acessos"
             onClick={() => switchTab("users")}
-          ><UserRoundCog size={19} /> Usuários e acessos</button>}
+          ><UserRoundCog size={19} /> <span className="nav-text">Usuários e acessos</span></button>}
           {data?.user?.isAdmin && <button
             className={`nav-item ${tab === "history" ? "active" : ""}`}
+            aria-label="Histórico"
+            title="Histórico"
             onClick={() => switchTab("history")}
           >
             <Search size={19} />
-            Histórico
+            <span className="nav-text">Histórico</span>
           </button>}
         </nav>
         <MiniCalendar
@@ -1811,6 +1852,16 @@ export default function Workspace() {
                 autoFocus
               />
             </label>
+            {draftConflict && (
+              <div className="conflict-note" role="alert">
+                <Info size={17} />
+                <span>
+                  Esse horário coincide com{" "}
+                  <strong>{draftConflict.title}</strong> ({draftConflict.start}{" "}
+                  – {draftConflict.end}). Escolha outra sala ou horário.
+                </span>
+              </div>
+            )}
             <div className="form-row three-col">
               <label>
                 Data <span>*</span>
@@ -1882,23 +1933,11 @@ export default function Workspace() {
               value={draft.link}
               onChange={(link) => setDraft({ ...draft, link })}
             />
-            {draftConflict ? (
-              <div className="conflict-note" role="alert">
-                <Info size={17} />
-                <span>
-                  Esse horário coincide com{" "}
-                  <strong>{draftConflict.title}</strong> ({draftConflict.start}{" "}
-                  – {draftConflict.end}). Escolha outra sala ou horário.
-                </span>
+            {!draftConflict && draft.roomId && draft.start < draft.end && (
+              <div className="available-note">
+                <CheckCircle2 size={15} />
+                Sala disponível no horário selecionado.
               </div>
-            ) : (
-              draft.roomId &&
-              draft.start < draft.end && (
-                <div className="available-note">
-                  <CheckCircle2 size={15} />
-                  Sala disponível no horário selecionado.
-                </div>
-              )
             )}
             {draftHoliday && (
               <p className="form-error" role="alert">
