@@ -78,7 +78,8 @@ export function PersonalAgendaPanel({
   // Dia escolhido no calendário da barra lateral enquanto esta aba está aberta.
   jump: { day: string; request: number };
 }) {
-  const [anchor, setAnchor] = useState(today);
+  // Ao chegar vindo de um compromisso salvo em outra aba, abre direto no dia dele.
+  const [anchor, setAnchor] = useState(() => jump.day || today);
   const [view, setView] = useState<View>("week");
   const [search, setSearch] = useState("");
   const [events, setEvents] = useState<PersonalEvent[]>([]);

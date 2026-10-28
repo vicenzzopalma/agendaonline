@@ -741,13 +741,15 @@ a svg {
   border-radius: 50%;
   background: #8b6b35;
 }
-.page-heading h1 {
+.page-heading h1,
+.topbar-title h1 {
   font: 700 clamp(1.25rem, 1.15rem + 0.4vw, 1.5rem)/1.2 var(--font-display);
   letter-spacing: -0.025em;
   margin: 0;
   color: var(--navy);
 }
-.page-heading p {
+.page-heading p,
+.topbar-title p {
   font-size: clamp(0.75rem, 0.72rem + 0.1vw, 0.84375rem);
   line-height: 1.35;
   color: var(--muted);
@@ -4929,4 +4931,24 @@ small {
   align-self: center;
   font-weight: 600;
   color: #9b2c2c;
+}
+
+/* Título da página na barra do topo */
+.topbar-title {
+  padding: 0.125rem 0;
+}
+.topbar-title p {
+  display: none;
+}
+.page-actions {
+  align-items: flex-end;
+}
+@media (min-width: 48rem) {
+  .topbar-title p {
+    display: block;
+  }
+  .page-actions {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
 }

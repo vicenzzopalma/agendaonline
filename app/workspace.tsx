@@ -35,7 +35,6 @@ import {
   LoaderCircle,
   CalendarCheck2,
   CalendarHeart,
-  Building2,
   CheckCircle2,
   Info,
   RefreshCw,
@@ -365,6 +364,8 @@ export default function Workspace() {
     setSearch("");
     if (value === "calendar") setView("week");
     if (value === "mine") setView("list");
+    // Pelo menu, a agenda pessoal sempre abre na semana de hoje.
+    if (value === "personal") setPersonalJump({ day: "", request: 0 });
   };
   const toggleRoom = (id: string) =>
     setRoomFilter((previous) =>
@@ -488,9 +489,52 @@ export default function Workspace() {
       );
     }
   }
+  async function saveToPersonal(target: Draft) {
+    if (target.end <= target.start) {
+      setFormError("O término deve ser depois do início.");
+      return;
+    }
+    setSaving(true);
+    setFormError("");
+    try {
+      const response = await fetch("/api/personal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          title: target.title,
+          date: target.date,
+          start: target.start,
+          end: target.end,
+          // A agenda pessoal não tem campo de link; ele fica nas anotações.
+          notes: [target.description, target.link].filter(Boolean).join("\n"),
+          color: "gold",
+        }),
+      });
+      if (response.status === 401) { window.location.replace("/login"); return; }
+      const result = (await response.json()) as { error?: string };
+      if (!response.ok)
+        throw new Error(result.error || "Não foi possível salvar na agenda pessoal.");
+      setDraft(null);
+      setSearch("");
+      setTab("personal");
+      setPersonalJump((current) => ({ day: target.date, request: current.request + 1 }));
+      setToast("Compromisso salvo na sua Agenda pessoal.");
+    } catch (error) {
+      setFormError(
+        error instanceof Error ? error.message : "Não foi possível conectar. Tente novamente.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
   const saveBooking = async (e: FormEvent) => {
     e.preventDefault();
     if (!draft) return;
+    if (draftToPersonal) {
+      await saveToPersonal(draft);
+      return;
+    }
     if ((!draft.id || draft.date !== draft.originalDate || draft.start !== draft.originalStart) &&
         bookingStartsInPast(draft.date, draft.start)) {
       setNow(new Date());
@@ -573,14 +617,17 @@ export default function Workspace() {
       "Agenda exportada. Importe o arquivo no Outlook ou Google Agenda.",
     );
   }
-  const draftHoliday = draft ? blockedHoliday(draft.date, holidays) : undefined;
-  const draftPast = !!draft &&
+  // Compromisso novo do tipo Pessoal vai para a Agenda pessoal, que tem regras próprias
+  // (semana inteira, sem limite das 19:00 e sem bloqueio de feriado).
+  const draftToPersonal = !!draft && !draft.id && draft.kind === "personal";
+  const draftHoliday = draft && !draftToPersonal ? blockedHoliday(draft.date, holidays) : undefined;
+  const draftPast = !!draft && !draftToPersonal &&
     (!draft.id || draft.date !== draft.originalDate || draft.start !== draft.originalStart) &&
     bookingStartsInPast(draft.date, draft.start, now);
-  const draftAfterHours = !!draft && draft.end > AGENDA_END &&
+  const draftAfterHours = !!draft && !draftToPersonal && draft.end > AGENDA_END &&
     (!draft.id || draft.date !== draft.originalDate || draft.start !== draft.originalStart || draft.end !== draft.originalEnd);
   const draftConflict =
-    draft &&
+    draft && !draftToPersonal &&
     data?.bookings.find(
       (e) =>
         e.id !== draft.id &&
@@ -844,56 +891,7 @@ export default function Workspace() {
             >
               <Menu size={20} />
             </button>
-            <Building2 size={16} />
-            <span className="breadcrumb-workspace">Workspace</span>
-            <span className="breadcrumb-divider">/</span>
-            <strong>
-              {tab === "rooms"
-                ? "Salas de reunião"
-                : tab === "mine"
-                  ? "Meus compromissos"
-                  : tab === "personal"
-                    ? "Agenda pessoal"
-                  : tab === "history"
-                    ? "Histórico"
-                    : tab === "users"
-                      ? "Usuários e acessos"
-                    : "Agenda"}
-            </strong>
-          </div>
-          <div className="topbar-right">
-            <span className="live-status">
-              <span />
-              Agenda compartilhada
-            </span>
-            <span className="topbar-divider" />
-            <UpdatesButton />
-            <button
-              className="icon-button help-top"
-              aria-label="Ajuda"
-              onClick={() => setHelp(true)}
-            >
-              <CircleHelp size={19} />
-            </button>
-            <div
-              className="avatar user-avatar"
-              title={data?.user?.name || "Sua conta"}
-            >
-              {data?.user ? initials(data.user.name) : "R"}
-            </div>
-            <span className="account-summary"><strong>{data?.user?.name}</strong><small>{data?.user?.isAdmin ? "Master" : "Colaborador"}</small></span>
-            <button className="button button-secondary account-logout" onClick={async () => {
-              try {
-                const response = await fetch("/api/auth/logout", { method: "POST" });
-                if (!response.ok) throw new Error();
-                window.location.replace("/login");
-              } catch { setToast("Não foi possível sair. Tente novamente."); }
-            }}><LogOut size={16} /> Sair</button>
-          </div>
-        </header>
-        <main id="main-content">
-          <div className="page-heading">
-            <div className="page-heading-group">
+            <div className="page-heading-group topbar-title">
               <div className="eyebrow">
                 <span /> SUA ROTINA, ORGANIZADA
               </div>
@@ -922,7 +920,35 @@ export default function Workspace() {
                 </p>}
               </div>
             </div>
-            {(tab === "rooms" || tab === "history") && (
+          </div>
+          <div className="topbar-right">
+            <UpdatesButton />
+            <button
+              className="icon-button help-top"
+              aria-label="Ajuda"
+              onClick={() => setHelp(true)}
+            >
+              <CircleHelp size={19} />
+            </button>
+            <div
+              className="avatar user-avatar"
+              title={data?.user?.name || "Sua conta"}
+            >
+              {data?.user ? initials(data.user.name) : "R"}
+            </div>
+            <span className="account-summary"><strong>{data?.user?.name}</strong><small>{data?.user?.isAdmin ? "Master" : "Colaborador"}</small></span>
+            <button className="button button-secondary account-logout" onClick={async () => {
+              try {
+                const response = await fetch("/api/auth/logout", { method: "POST" });
+                if (!response.ok) throw new Error();
+                window.location.replace("/login");
+              } catch { setToast("Não foi possível sair. Tente novamente."); }
+            }}><LogOut size={16} /> Sair</button>
+          </div>
+        </header>
+        <main id="main-content">
+          {(tab === "rooms" || tab === "history") && (
+          <div className="page-heading page-actions">
               <button
                 className="button button-primary heading-action"
                 disabled={!data}
@@ -942,8 +968,8 @@ export default function Workspace() {
                 <Plus size={18} />
                 {tab === "rooms" ? "Adicionar sala" : "Novo compromisso"}
               </button>
-            )}
           </div>
+          )}
           {tab === "mine" && (
             <div className="stats-grid agenda-stats">
               <Stat
@@ -1977,7 +2003,7 @@ export default function Workspace() {
                 <input
                   type="date"
                   required
-                  min={draft.id ? undefined : today}
+                  min={draft.id || draftToPersonal ? undefined : today}
                   value={draft.date}
                   onChange={(e) => setDraft({ ...draft, date: e.target.value })}
                 />
@@ -1987,8 +2013,8 @@ export default function Workspace() {
                 <input
                   type="time"
                   required
-                  max={draft.id ? undefined : "18:59"}
-                  min={!draft.id && draft.date === today && minutes(currentTime) < 1439
+                  max={draft.id || draftToPersonal ? undefined : "18:59"}
+                  min={!draft.id && !draftToPersonal && draft.date === today && minutes(currentTime) < 1439
                     ? toTime(minutes(currentTime) + 1)
                     : undefined}
                   value={draft.start}
@@ -2002,7 +2028,7 @@ export default function Workspace() {
                 <input
                   type="time"
                   required
-                  max={draft.id ? undefined : AGENDA_END}
+                  max={draft.id || draftToPersonal ? undefined : AGENDA_END}
                   value={draft.end}
                   onChange={(e) => setDraft({ ...draft, end: e.target.value })}
                 />
@@ -2049,7 +2075,9 @@ export default function Workspace() {
             {draft.kind === "personal" && (
               <p className="personal-note">
                 <LockKeyhole size={18} />
-                Somente você e o acesso Master poderão ver este compromisso. Ele não reserva sala nem envia convites.
+                {draftToPersonal
+                  ? "Este compromisso será salvo na sua Agenda pessoal, visível somente para você."
+                  : "Somente você e o acesso Master poderão ver este compromisso. Ele não reserva sala nem envia convites."}
               </p>
             )}
             <MeetingLinkField
