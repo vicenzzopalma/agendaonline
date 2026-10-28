@@ -130,6 +130,24 @@ export const loginAttempts = sqliteTable("login_attempts", {
   windowStart: integer("window_start").notNull(),
 });
 
+// Agenda pessoal: cada compromisso pertence a um único usuário e não aparece na agenda compartilhada.
+export const personalEvents = sqliteTable(
+  "personal_events",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull().references(() => users.id),
+    title: text("title").notNull(),
+    date: text("date").notNull(),
+    start: text("start").notNull(),
+    end: text("end").notNull(),
+    notes: text("notes").notNull().default(""),
+    color: text("color").notNull().default("gold"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [index("personal_events_owner_date").on(table.ownerId, table.date)],
+);
+
 export const userAccountHistory = sqliteTable("user_account_history", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   actorId: text("actor_id").notNull(),

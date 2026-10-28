@@ -129,11 +129,11 @@ export const normalizeSearch = (value: string) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLocaleLowerCase("pt-BR");
-export function placeEvents(events: Booking[]) {
+export function placeEvents<T extends { start: string; end: string }>(events: T[]) {
   const sorted = [...events].sort(
     (a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end),
   );
-  const groups: Booking[][] = [];
+  const groups: T[][] = [];
   let latestEnd = "";
   for (const event of sorted) {
     if (!groups.length || event.start >= latestEnd) {

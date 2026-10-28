@@ -34,6 +34,7 @@ import {
   Trash2,
   LoaderCircle,
   CalendarCheck2,
+  CalendarHeart,
   Building2,
   CheckCircle2,
   Info,
@@ -74,6 +75,8 @@ import { useNavigationDrawer } from "../hooks/use-navigation-drawer";
 import { RecipientsField } from "./recipients-field";
 import { InvitationDialog } from "./invitation-dialog";
 import { UserAccessPanel } from "./user-access";
+import { UpdatesButton } from "./updates";
+import { PersonalAgendaPanel } from "./personal-agenda";
 import {
   normalizeRecipients,
   splitRecipients,
@@ -158,7 +161,7 @@ export default function Workspace() {
   const currentTime = timeKey(now);
   const [anchor, setAnchor] = useState(today);
   const [miniMonth, setMiniMonth] = useState(today.slice(0, 7) + "-01");
-  const [tab, setTab] = useState<"calendar" | "rooms" | "mine" | "history" | "users">(
+  const [tab, setTab] = useState<"calendar" | "rooms" | "mine" | "personal" | "history" | "users">(
     "calendar",
   );
   const [view, setView] = useState<"week" | "month" | "list">("week");
@@ -170,7 +173,11 @@ export default function Workspace() {
   const [kindFilter, setKindFilter] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sidebar, setSidebar] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // A barra lateral sempre começa recolhida ao entrar no site.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  // Cada clique no mini calendário volta a rolar a semana até o dia, mesmo se ele já estiver selecionado.
+  const [focusRequest, setFocusRequest] = useState(0);
+  const [personalJump, setPersonalJump] = useState({ day: "", request: 0 });
   const [selected, setSelected] = useState<Booking | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [legacyRecipients, setLegacyRecipients] = useState<string[]>([]);
@@ -206,21 +213,8 @@ export default function Workspace() {
   const { panelRef, mainRef } = useNavigationDrawer(sidebar, () =>
     setSidebar(false),
   );
-  useEffect(() => {
-    try {
-      setSidebarCollapsed(localStorage.getItem("realess-sidebar-collapsed") === "true");
-    } catch {
-      // A agenda continua utilizável quando o armazenamento do navegador está indisponível.
-    }
-  }, []);
   function toggleSidebarSize() {
-    const next = !sidebarCollapsed;
-    setSidebarCollapsed(next);
-    try {
-      localStorage.setItem("realess-sidebar-collapsed", String(next));
-    } catch {
-      // A escolha vale para esta página mesmo sem armazenamento persistente.
-    }
+    setSidebarCollapsed((collapsed) => !collapsed);
   }
   const refresh = useCallback(
     async (silent = false) => {
@@ -301,9 +295,12 @@ export default function Workspace() {
   );
   const weekStart = monday(anchor);
   const weekEnd = addDays(weekStart, 4);
+  const inWeek = (day: string) => day >= weekStart && day <= weekEnd;
+  // Dia em destaque na visão semanal: o dia escolhido; se ele cair fora dos dias úteis, hoje.
+  const focusDay = inWeek(anchor) ? anchor : inWeek(today) ? today : weekStart;
   let firstVisibleDay = weekStart;
-  if (view === "week" && today >= weekStart && today <= weekEnd) {
-    firstVisibleDay = today;
+  if (view === "week" && inWeek(today)) {
+    firstVisibleDay = focusDay < today ? focusDay : today;
   }
   const firstVisibleOffset = Math.max(
     0,
@@ -640,7 +637,7 @@ export default function Workspace() {
             type="button"
             className="sidebar-size-control"
             aria-label={sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
-            title={sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
+            data-tooltip={sidebarCollapsed ? "Expandir menu" : undefined}
             aria-controls="main-navigation"
             aria-expanded={!sidebarCollapsed}
             onClick={toggleSidebarSize}
@@ -648,22 +645,12 @@ export default function Workspace() {
             {sidebarCollapsed ? <ChevronRight size={19} /> : <ChevronLeft size={19} />}
           </button>
         </div>
-        <div className="workspace-badge">
-          <div className="workspace-icon">
-            <Building2 size={18} />
-          </div>
-          <div>
-            <strong>Workspace Realess</strong>
-            <span>Juntos, no mesmo ritmo</span>
-          </div>
-          <span className="workspace-online" />
-        </div>
         <div className="nav-label">SEU ESPAÇO DE TRABALHO</div>
         <nav aria-label="Navegação principal">
           <button
             className={`nav-item ${tab === "calendar" ? "active" : ""}`}
             aria-label="Agenda"
-            title="Agenda"
+            data-tooltip="Agenda"
             onClick={() => switchTab("calendar")}
           >
             <CalendarDays size={19} />
@@ -673,7 +660,7 @@ export default function Workspace() {
           <button
             className={`nav-item ${tab === "rooms" ? "active" : ""}`}
             aria-label="Salas de reunião"
-            title="Salas de reunião"
+            data-tooltip="Salas de reunião"
             onClick={() => switchTab("rooms")}
           >
             <DoorOpen size={19} />
@@ -683,28 +670,67 @@ export default function Workspace() {
           <button
             className={`nav-item ${tab === "mine" ? "active" : ""}`}
             aria-label="Meus compromissos"
-            title="Meus compromissos"
+            data-tooltip="Meus compromissos"
             onClick={() => switchTab("mine")}
           >
             <CalendarCheck2 size={19} />
             <span className="nav-text">Meus compromissos</span>
           </button>
+          <button
+            className={`nav-item ${tab === "personal" ? "active" : ""}`}
+            aria-label="Agenda pessoal"
+            data-tooltip="Agenda pessoal"
+            onClick={() => switchTab("personal")}
+          >
+            <CalendarHeart size={19} />
+            <span className="nav-text">Agenda pessoal</span>
+          </button>
           {data?.user?.isAdmin && <button
             className={`nav-item ${tab === "users" ? "active" : ""}`}
             aria-label="Usuários e acessos"
-            title="Usuários e acessos"
+            data-tooltip="Usuários e acessos"
             onClick={() => switchTab("users")}
           ><UserRoundCog size={19} /> <span className="nav-text">Usuários e acessos</span></button>}
           {data?.user?.isAdmin && <button
             className={`nav-item ${tab === "history" ? "active" : ""}`}
             aria-label="Histórico"
-            title="Histórico"
+            data-tooltip="Histórico"
             onClick={() => switchTab("history")}
           >
             <Search size={19} />
             <span className="nav-text">Histórico</span>
           </button>}
         </nav>
+        <div className="sidebar-rail-actions">
+          <button
+            type="button"
+            className="rail-action rail-action-primary"
+            aria-label="Novo compromisso"
+            data-tooltip="Novo compromisso"
+            onClick={() => newBooking()}
+          >
+            <Plus size={19} />
+          </button>
+          <button
+            type="button"
+            className="rail-action"
+            aria-label="Calendário e filtros de sala"
+            data-tooltip={roomFilter.length ? `Filtros de sala (${roomFilter.length})` : "Calendário e filtros"}
+            onClick={() => setSidebarCollapsed(false)}
+          >
+            <SlidersHorizontal size={18} />
+            {roomFilter.length > 0 && <span className="rail-badge">{roomFilter.length}</span>}
+          </button>
+          <button
+            type="button"
+            className="rail-action"
+            aria-label="Ajuda e informações"
+            data-tooltip="Ajuda e informações"
+            onClick={() => setHelp(true)}
+          >
+            <CircleHelp size={18} />
+          </button>
+        </div>
         <MiniCalendar
           month={miniMonth}
           selected={anchor}
@@ -713,7 +739,16 @@ export default function Workspace() {
           holidays={holidays}
           onMonth={setMiniMonth}
           onSelect={(day) => {
-            changeAnchor(day);
+            // Na agenda pessoal, o clique navega nela mesma (semana inteira, inclusive fim de semana).
+            if (tab === "personal") {
+              setPersonalJump((current) => ({ day, request: current.request + 1 }));
+              setMiniMonth(day.slice(0, 7) + "-01");
+              return;
+            }
+            // A semana mostra só dias úteis: sábado e domingo levam à segunda seguinte.
+            const weekday = parseDay(day).getUTCDay();
+            changeAnchor(weekday === 6 ? addDays(day, 2) : weekday === 0 ? addDays(day, 1) : day);
+            setFocusRequest((count) => count + 1);
             setTab("calendar");
             setView("week");
             setSearch("");
@@ -817,6 +852,8 @@ export default function Workspace() {
                 ? "Salas de reunião"
                 : tab === "mine"
                   ? "Meus compromissos"
+                  : tab === "personal"
+                    ? "Agenda pessoal"
                   : tab === "history"
                     ? "Histórico"
                     : tab === "users"
@@ -830,6 +867,7 @@ export default function Workspace() {
               Agenda compartilhada
             </span>
             <span className="topbar-divider" />
+            <UpdatesButton />
             <button
               className="icon-button help-top"
               aria-label="Ajuda"
@@ -865,13 +903,15 @@ export default function Workspace() {
                     ? "Salas de reunião"
                     : tab === "mine"
                       ? "Meus compromissos"
+                      : tab === "personal"
+                        ? "Agenda pessoal"
                       : tab === "users"
                         ? "Usuários e acessos"
                       : tab === "history"
                         ? "Histórico da Realess"
                         : "Agenda Realess"}
                 </h1>
-                <p>
+                {tab !== "personal" && <p>
                   {tab === "rooms"
                     ? "Gerencie os espaços da Realess e reserve uma sala quando precisar."
                     : tab === "users"
@@ -879,7 +919,7 @@ export default function Workspace() {
                     : tab === "mine"
                       ? "Seus compromissos e reuniões, organizados em um só lugar."
                       : "Organize o dia, acompanhe compromissos e planeje a semana."}
-                </p>
+                </p>}
               </div>
             </div>
             {(tab === "rooms" || tab === "history") && (
@@ -964,6 +1004,8 @@ export default function Workspace() {
               )}
               {tab === "users" ? (
                 data?.user?.isAdmin ? <UserAccessPanel /> : <p className="form-error" role="alert">Esta área é exclusiva do acesso Master.</p>
+              ) : tab === "personal" ? (
+                <PersonalAgendaPanel today={today} currentTime={currentTime} holidays={holidays} jump={personalJump} />
               ) : tab === "history" ? (
                 <HistoryPanel
                   rooms={rooms}
@@ -1157,7 +1199,7 @@ export default function Workspace() {
                               changeAnchor(
                                 view === "month"
                                   ? nextMonth(anchor, -1)
-                                  : addDays(anchor, -7),
+                                  : addDays(focusDay, -7),
                               )
                             }
                           >
@@ -1170,7 +1212,7 @@ export default function Workspace() {
                               changeAnchor(
                                 view === "month"
                                   ? nextMonth(anchor, 1)
-                                  : addDays(anchor, 7),
+                                  : addDays(focusDay, 7),
                               )
                             }
                           >
@@ -1356,6 +1398,8 @@ export default function Workspace() {
                         holidays={holidays}
                         days={days}
                         today={today}
+                        focusDay={focusDay}
+                        focusRequest={focusRequest}
                         events={filtered}
                         currentTime={currentTime}
                         eventColor={eventColor}
@@ -2429,6 +2473,8 @@ function WeekView({
   holidays,
   days,
   today,
+  focusDay,
+  focusRequest,
   events,
   currentTime,
   eventColor,
@@ -2439,6 +2485,8 @@ function WeekView({
   holidays: Holiday[];
   days: string[];
   today: string;
+  focusDay: string;
+  focusRequest: number;
   events: Booking[];
   currentTime: string;
   eventColor: (e: Booking) => string;
@@ -2462,26 +2510,31 @@ function WeekView({
   const hourCount = endHour - startHour;
   const hourHeight = 5.75; // rem
 
-  const hasToday = days.includes(today);
-  const calendarMinWidth = hasToday
+  const hasFocus = days.includes(focusDay);
+  const calendarMinWidth = hasFocus
     ? Math.max(900, (days.length - 1) * 185 + 460 + 76)
     : Math.max(1100, days.length * 190);
 
   const gridTemplateColumns = `4.5rem ${days
-    .map((day) => (day === today ? "minmax(26rem, 2.7fr)" : "minmax(11.5rem, 1fr)"))
+    .map((day) => (day === focusDay ? "minmax(26rem, 2.7fr)" : "minmax(11.5rem, 1fr)"))
     .join(" ")}`;
 
+  const visibleDays = days.join(",");
   useEffect(() => {
-    if (!scrollRef.current) return;
-    const todayCol = scrollRef.current.querySelector(".day-column.is-today") as HTMLElement | null;
-    if (todayCol) {
-      const container = scrollRef.current;
-      const offset = todayCol.offsetLeft - 80;
-      if (offset > 0 && container.scrollLeft === 0) {
-        container.scrollTo({ left: Math.max(0, offset - 40), behavior: "smooth" });
-      }
-    }
-  }, [days, today]);
+    const container = scrollRef.current;
+    const focusCol = container?.querySelector(".day-column.is-focus") as HTMLElement | null;
+    if (!container || !focusCol) return;
+    // Rola até o dia em destaque, descontando a coluna fixa de horários.
+    const hourColumn = container.querySelector(".hour-column") as HTMLElement | null;
+    const left =
+      focusCol.getBoundingClientRect().left -
+      container.getBoundingClientRect().left +
+      container.scrollLeft -
+      (hourColumn?.offsetWidth ?? 0) -
+      16;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.scrollTo({ left: Math.max(0, left), behavior: reduceMotion ? "auto" : "smooth" });
+  }, [focusDay, visibleDays, focusRequest]);
 
   return (
     <div className="week-scroll-container">
@@ -2527,6 +2580,7 @@ function WeekView({
             <div className="timezone-cell">GMT−3</div>
             {days.map((day) => {
               const isToday = day === today;
+              const isFocus = day === focusDay;
               const isTomorrow = day === addDays(today, 1);
               const dayEventCount = events.filter((e) => e.date === day && e.status !== "cancelled").length;
               return (
@@ -2538,18 +2592,18 @@ function WeekView({
                         `${item.name} · ${item.kind === "optional" ? "Ponto facultativo" : "Feriado"}`,
                     )
                     .join(" · ")}
-                  className={`day-heading ${isToday ? "is-today" : ""} ${holidays.some((item) => item.date === day && item.kind !== "optional") ? "has-holiday" : holidays.some((item) => item.date === day) ? "has-optional" : ""}`}
+                  className={`day-heading ${isToday ? "is-today" : ""} ${isFocus ? "is-focus" : ""} ${holidays.some((item) => item.date === day && item.kind !== "optional") ? "has-holiday" : holidays.some((item) => item.date === day) ? "has-optional" : ""}`}
                   key={day}
                 >
                   <div className="day-heading-top">
-                    <span>{fmt(day, { weekday: isToday ? "long" : "short" })}</span>
+                    <span>{fmt(day, { weekday: isFocus ? "long" : "short" })}</span>
                     {isToday && (
                       <span className="today-badge">
                         <span className="today-badge-dot" /> HOJE
                       </span>
                     )}
                     {!isToday && isTomorrow && <span className="tomorrow-badge">AMANHÃ</span>}
-                    {isToday && (
+                    {isFocus && (
                       <span className="today-count-badge">
                         {dayEventCount} {dayEventCount === 1 ? "reunião" : "reuniões"}
                       </span>
@@ -2589,7 +2643,7 @@ function WeekView({
             </div>
             {days.map((day) => (
               <div
-                className={`day-column ${day === today ? "is-today" : ""}`}
+                className={`day-column ${day === today ? "is-today" : ""} ${day === focusDay ? "is-focus" : ""}`}
                 key={day}
               >
                 {day === today &&
