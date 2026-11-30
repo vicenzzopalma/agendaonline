@@ -570,7 +570,8 @@ export default function Workspace() {
       draft?.id ? "Compromisso atualizado." : "Compromisso criado na agenda.",
     );
     if (result) {
-      if (draft) changeAnchor(draft.date);
+      // Na semana atual, o destaque volta para hoje; em outra semana, a agenda vai até o compromisso.
+      if (draft) changeAnchor(monday(draft.date) === monday(today) ? today : draft.date);
       setDraft(null);
       if (result.booking?.kind === "personal") {
         setRemovedInvitation(null);
